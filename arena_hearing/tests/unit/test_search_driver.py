@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-from arena_hearing.search.driver import Cancel, DriverConfig, NavStatus, Phase, SearchDriver, Send, Tick
+from arena_hearing.search.driver import Cancel, DriverConfig, ListenSpeed, NavStatus, Phase, SearchDriver, Send, Tick
 from arena_hearing.search.frontiers import FREE, UNKNOWN, MapGrid
 from arena_hearing.search.goals import BeliefGoal, BeliefMap, GoalRule, Heard, NearestGoal
 from arena_hearing.search.stops import EveryGoalStop, NeverStop, StopRule
@@ -226,3 +226,100 @@ def test_a_frontier_through_the_robot_gets_a_goal_off_the_robot() -> None:
     assert isinstance(first, Send)
     assert math.dist(first.xy, robot) > 0.5
     assert driver.phase is Phase.DRIVE
+
+
+STILL_MPS = 0.02
+
+
+def _listening(mps: float) -> SearchDriver:
+    config = DriverConfig(listen_s=LISTEN_S, min_frontier_cells=5, reached_radius_m=0.5, opening_min_width_m=0.6, opening_max_width_m=1.6, opening_depth_m=0.6, replan_on_call=True, stuck_s=STUCK_S, listen_speed=ListenSpeed(mps=mps, still_mps=STILL_MPS))
+    return SearchDriver(NearestGoal(), EveryGoalStop(), config)
+
+
+def _at(now: float, x: float, status: NavStatus = NavStatus.ACTIVE, yaw: float = 0.0) -> Tick:
+    return Tick(now=now, robot_xy=(x, ROBOT[1]), grid=_grid(), belief=None, heard=None, calls=0, plan_xy=None, status=status, robot_yaw=yaw)
+
+
+def test_without_listen_speed_the_state_has_no_listen_speed_keys() -> None:
+    driver = _driver(stop=EveryGoalStop())
+    driver.step(_tick(0.0, NavStatus.IDLE))
+    driver.step(_tick(0.1))
+    assert driver.listen_speed == 0.0
+    assert "listen_mps" not in driver.state(0.1)
+    assert "listened_turning_s" not in driver.state(0.1)
+
+
+def test_a_full_stop_on_listen_speed_counts_only_the_time_standing() -> None:
+    driver = _listening(0.0)
+    assert isinstance(driver.step(_at(0.0, 2.0, NavStatus.IDLE)), Send)
+    assert isinstance(driver.step(_at(0.5, 2.0)), Cancel)
+    assert driver.listen_speed == 0.0
+    assert driver.step(_at(1.0, 1.85, NavStatus.IDLE)) is None
+    assert driver.step(_at(1.5, 1.7, NavStatus.IDLE)) is None
+    for t in (2.0, 2.5, 3.0, 3.5, 4.0):
+        assert driver.step(_at(t, 1.7, NavStatus.IDLE)) is None
+    assert driver.state(4.0)["listened_s"] == 2.5
+    assert isinstance(driver.step(_at(4.5, 1.7, NavStatus.IDLE)), Send)
+    assert driver.state(4.5)["listened_s"] == LISTEN_S
+
+
+def test_a_slow_listen_keeps_the_goal_and_counts_only_the_time_below_the_listen_speed() -> None:
+    driver = _listening(0.1)
+    assert isinstance(driver.step(_at(0.0, 2.0, NavStatus.IDLE)), Send)
+    assert driver.step(_at(0.5, 2.0)) is None
+    assert driver.phase is Phase.LISTEN
+    assert driver.listen_speed == 0.1
+    assert driver.step(_at(1.0, 1.85)) is None
+    x = 1.85
+    for t in (1.5, 2.0, 2.5, 3.0, 3.5):
+        x -= 0.05
+        assert driver.step(_at(t, x)) is None
+    assert driver.state(3.5)["listened_s"] == 2.5
+    assert driver.state(3.5)["listen_mps"] == 0.1
+    assert isinstance(driver.step(_at(4.0, x - 0.05)), Send)
+    assert driver.phase is Phase.DRIVE
+    assert driver.listen_speed == 0.0
+    assert driver.state(4.0)["listened_s"] == LISTEN_S
+
+
+def test_a_slow_listen_counts_the_time_turning() -> None:
+    driver = _listening(0.1)
+    driver.step(_at(0.0, 2.0, NavStatus.IDLE))
+    driver.step(_at(0.5, 2.0))
+    driver.step(_at(1.0, 2.0, yaw=1.0))
+    driver.step(_at(1.5, 2.0, yaw=2.0))
+    driver.step(_at(2.0, 2.0, yaw=2.1))
+    state = driver.state(2.0)
+    assert state["listened_turning_s"] == 1.0
+    assert state["listened_s"] == 1.5
+
+
+def test_a_goal_reached_while_listening_is_not_chosen_again() -> None:
+    driver = _listening(0.1)
+    driver.step(_at(0.0, 2.0, NavStatus.IDLE))
+    driver.step(_at(0.5, 2.0))
+    assert driver.step(_at(1.0, 2.0, NavStatus.SUCCEEDED)) is None
+    for t in (1.5, 2.0, 2.5, 3.0):
+        assert driver.step(_at(t, 2.0, NavStatus.SUCCEEDED)) is None
+    action = driver.step(_at(3.5, 2.0, NavStatus.SUCCEEDED))
+    assert isinstance(action, Send)
+    assert action.xy[0] > 5.0
+    assert driver.state(3.5)["goals_failed"] == 0
+
+
+def test_a_goal_failed_while_listening_counts_as_failed() -> None:
+    driver = _listening(0.1)
+    driver.step(_at(0.0, 2.0, NavStatus.IDLE))
+    driver.step(_at(0.5, 2.0))
+    driver.step(_at(1.0, 2.0, NavStatus.FAILED))
+    assert driver.state(1.0)["goals_failed"] == 1
+
+
+def test_a_reset_forgets_the_listen_clock_and_the_time_turning() -> None:
+    driver = _listening(0.1)
+    driver.step(_at(0.0, 2.0, NavStatus.IDLE))
+    driver.step(_at(0.5, 2.0))
+    driver.step(_at(1.0, 2.0, yaw=1.0))
+    driver.reset()
+    state = driver.state(1.0)
+    assert (state["listened_s"], state["listened_turning_s"], driver.listen_speed) == (0.0, 0.0, 0.0)

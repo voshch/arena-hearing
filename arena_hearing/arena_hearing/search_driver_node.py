@@ -4,7 +4,7 @@ Each tick builds a ``search.driver.Tick`` from the robot's own ``<tg>/<robot>/ma
 ``robot.mobile.mapping:=slam``), its belief grid, the latest call among ``driver.kinds`` and its global plan,
 and turns the driver's ``Send`` / ``Cancel`` into NavigateToPose goals. It runs beside a judge-only task
 (``task.robots:=search``), so it is the only writer of the robot's Nav2 goal. The counters land as JSON on
-``<tg>/<robot>/hearing/search_state``.
+``<tg>/<robot>/hearing/search_state``, the speed cap it asks for while listening on ``<tg>/<robot>/hearing/listen_speed``.
 """
 
 from __future__ import annotations
@@ -31,14 +31,14 @@ from rclpy.publisher import Publisher
 from rclpy.subscription import Subscription
 from rclpy.task import Future
 from rclpy.time import Time
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, Float32, String
 
 from arena_hearing.belief_node import yaw_from_quat
-from arena_hearing.constants import BELIEF_GRID, MAP, NAVIGATE_TO_POSE, SEARCH_STATE, SPEED_LIMIT, STATE_RESETTING, detections, plan
+from arena_hearing.constants import BELIEF_GRID, LISTEN_SPEED, MAP, NAVIGATE_TO_POSE, SEARCH_STATE, SPEED_LIMIT, STATE_RESETTING, detections, plan
 from arena_hearing.fleet import FleetRobots
 from arena_hearing.heard import PositionTracker
 from arena_hearing.params import Configuration, GoalRuleName, StopRuleName
-from arena_hearing.search.driver import Cancel, DriverConfig, NavStatus, SearchDriver, Send, Tick
+from arena_hearing.search.driver import Cancel, DriverConfig, ListenSpeed, NavStatus, SearchDriver, Send, Tick
 from arena_hearing.search.frontiers import MapGrid
 from arena_hearing.search.goals import BeliefGoal, BeliefMap, GoalRule, Heard, NearestGoal
 from arena_hearing.search.stops import EveryGoalStop, FixedBendStop, FixedStop, NeverStop, OnCallStop, RoomEntryStop, StopRule, ThreePositionsStop
@@ -52,6 +52,7 @@ class _Robot:
     action: str
     client: ActionClient
     pub_state: Publisher
+    pub_listen_speed: Publisher
     subs: list[Subscription] = attrs.Factory(list)
     grid: MapGrid | None = None
     belief: BeliefMap | None = None
@@ -81,7 +82,8 @@ class SearchDriverNode(ArenaMixinNode):
         self.create_subscription(Bool, f"{self._tg}/{STATE_RESETTING}", self._cb_reset, qos.latched())
         self._robots = FleetRobots(self, self._tg, start=self._start, stop=self._stop, channel=None)
         self.create_timer(1.0 / self._rate, self._on_timer)
-        self.get_logger().info(f"hearing_search_driver up: goal {d.GOAL_RULE.value} stop {d.STOP_RULE.value} listen {d.LISTEN_S.value} s snap {d.SNAP.value}")
+        self._still_mps = self.conf.Call.MOVING_MPS.value
+        self.get_logger().info(f"hearing_search_driver up: goal {d.GOAL_RULE.value} stop {d.STOP_RULE.value} listen {d.LISTEN_S.value} s snap {d.SNAP.value} listen speed {d.LISTEN_SPEED_MPS.value if d.LISTEN_SPEED_ENABLED.value else 'off'}")
 
     def destroy_node(self) -> None:
         self._tf_listener.close()
@@ -120,16 +122,22 @@ class SearchDriverNode(ArenaMixinNode):
             case StopRuleName.THREE_POSITIONS:
                 return ThreePositionsStop(count=d.THREE_POSITIONS_COUNT.value)
 
+    def _config(self) -> DriverConfig:
+        d = self.conf.Driver
+        listen_speed = ListenSpeed(mps=d.LISTEN_SPEED_MPS.value, still_mps=self._still_mps) if d.LISTEN_SPEED_ENABLED.value else None
+        return configure(DriverConfig, d, listen_speed=listen_speed)
+
     def _start(self, binding: RobotBinding) -> _Robot:
         scope = f"{self._tg}/{binding.name}"
         action = self.resolve_topic_name(f"{scope}/{NAVIGATE_TO_POSE}")
         robot = _Robot(
             binding=binding,
-            driver=SearchDriver(self._goal_rule(), self._stop_rule(), configure(DriverConfig, self.conf.Driver)),
+            driver=SearchDriver(self._goal_rule(), self._stop_rule(), self._config()),
             positions=PositionTracker(self.conf.Driver.THREE_POSITIONS_SEPARATION_M.value),
             action=action,
             client=ActionClient(self, NavigateToPose, action),
             pub_state=self.create_publisher(String, f"{scope}/{SEARCH_STATE}", qos.latched()),
+            pub_listen_speed=self.create_publisher(Float32, f"{scope}/{LISTEN_SPEED}", qos.latched()),
         )
         robot.subs = [
             self.create_subscription(OccupancyGrid, f"{scope}/{MAP}", functools.partial(self._cb_map, robot), qos.latched()),
@@ -146,6 +154,7 @@ class SearchDriverNode(ArenaMixinNode):
         for sub in robot.subs:
             self.destroy_subscription(sub)
         self.destroy_publisher(robot.pub_state)
+        self.destroy_publisher(robot.pub_listen_speed)
         robot.client.destroy()
 
     def _cb_map(self, robot: _Robot, msg: OccupancyGrid) -> None:
@@ -221,13 +230,14 @@ class SearchDriverNode(ArenaMixinNode):
         now = self._now()
         if pose is not None and robot.client.server_is_ready():
             fresh = now - robot.heard_t <= self.conf.Driver.HEARD_MAX_AGE_S.value
-            tick = Tick(now=now, robot_xy=(pose[0], pose[1]), grid=robot.grid, belief=robot.belief, heard=robot.heard if fresh else None, calls=robot.calls, plan_xy=robot.plan_xy, status=robot.status, limited=robot.limited, heard_positions=robot.positions.count)
+            tick = Tick(now=now, robot_xy=(pose[0], pose[1]), grid=robot.grid, belief=robot.belief, heard=robot.heard if fresh else None, calls=robot.calls, plan_xy=robot.plan_xy, status=robot.status, limited=robot.limited, heard_positions=robot.positions.count, robot_yaw=pose[2])
             action = robot.driver.step(tick)
             if isinstance(action, Send):
                 self._send(robot, action.xy, math.atan2(action.xy[1] - pose[1], action.xy[0] - pose[0]))
             elif isinstance(action, Cancel):
                 self._cancel(robot)
         robot.pub_state.publish(String(data=json.dumps({**robot.driver.state(now), "calls": robot.calls, "nav": robot.status.value})))
+        robot.pub_listen_speed.publish(Float32(data=robot.driver.listen_speed))
 
     def _send(self, robot: _Robot, xy: tuple[float, float], yaw: float) -> None:
         goal = NavigateToPose.Goal()

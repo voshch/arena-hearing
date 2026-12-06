@@ -548,3 +548,67 @@ def test_markers_draw_the_approach_and_the_hold_band_only_while_yielding(policy)
     assert [m.action for m in held.markers] == [Marker.ADD, Marker.ADD]
     assert (held.markers[1].color.r, held.markers[1].color.g) == pytest.approx((1.0, 0.3))
     assert [m.action for m in cleared.markers] == [Marker.DELETE, Marker.DELETE]
+
+
+def test_a_listen_speed_caps_the_whole_grid_and_binds_at_the_robot(policy) -> None:
+    from std_msgs.msg import Float32
+
+    node = policy(**{"policy.listen.enabled": False, "policy.yield.enabled": False})
+    robot = _bind(node)
+    node._cb_map(_grid(np.zeros((SIZE, SIZE))))
+    node._cb_belief(robot, _grid(_blob((5.0, 5.0))))
+    _place(node, robot, 6.0, 5.0)
+    node._cb_listen_speed(robot, Float32(data=0.1))
+    node._on_timer()
+    mask, state = _published(robot)
+    assert mask[_cell(5.0, 5.0)] == 10
+    assert mask[_cell(9.0, 5.0)] == 10
+    assert (state["limit_pct"], state["binding_layer"]) == (10, "search")
+
+
+def test_a_listen_speed_of_zero_adds_no_layer(policy) -> None:
+    from std_msgs.msg import Float32
+
+    node = policy(**{"policy.listen.enabled": False, "policy.yield.enabled": False})
+    robot = _bind(node)
+    node._cb_map(_grid(np.zeros((SIZE, SIZE))))
+    node._cb_belief(robot, _grid(np.zeros((SIZE, SIZE))))
+    _place(node, robot, 6.0, 5.0)
+    node._cb_listen_speed(robot, Float32(data=0.0))
+    node._on_timer()
+    mask, state = _published(robot)
+    assert not mask.any()
+    assert (state["limit_pct"], state["binding_layer"]) == (0, "none")
+
+
+def test_a_slower_listen_lane_wins_over_the_listen_speed(policy) -> None:
+    from std_msgs.msg import Float32
+
+    node = policy()
+    robot = _bind(node)
+    _corridor(node, robot)
+    node._cb_listen_speed(robot, Float32(data=0.3))
+    node._on_timer()
+    mask, state = _published(robot)
+    assert (state["limit_pct"], state["binding_layer"]) == (20, "listen")
+    assert mask[_cell(2.0, 1.0)] == 30
+
+
+def test_the_listen_speed_arrives_on_its_topic_and_a_reset_clears_it(policy) -> None:
+    import rclpy
+    from arena_rclpy_mixins import qos
+    from std_msgs.msg import Bool, Float32
+
+    node = policy()
+    robot = _bind(node)
+    (topic,) = [sub.topic_name for sub in robot.subs if sub.topic_name.endswith("/hearing/listen_speed")]
+    probe = rclpy.create_node(f"listen_pub_{uuid.uuid4().hex[:8]}")
+    try:
+        pub = probe.create_publisher(Float32, topic, qos.latched())
+        pub.publish(Float32(data=0.2))
+        _spin_until(rclpy, [node, probe], lambda: robot.listen_mps > 0.0)
+    finally:
+        probe.destroy_node()
+    assert robot.listen_mps == pytest.approx(0.2)
+    node._cb_reset(Bool(data=True))
+    assert robot.listen_mps == 0.0

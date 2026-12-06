@@ -15,6 +15,7 @@ POLICY_MARKERS = "hearing/policy_markers"
 COSTMAP_FILTER_INFO = "hearing/costmap_filter_info"
 SPEED_LIMIT = "hearing/speed_limit"
 SEARCH_STATE = "hearing/search_state"
+LISTEN_SPEED = "hearing/listen_speed"
 NAVIGATE_TO_POSE = "navigate_to_pose"
 
 type RecordedTopicRow = tuple[str, str, str, bool, bool, bool, bool, int, bool]

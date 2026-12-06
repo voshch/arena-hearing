@@ -91,3 +91,8 @@ def test_the_call_front_end_runs_the_belief_at_the_call_event_rate() -> None:
 def test_the_stop_rule_params_reach_the_search_driver() -> None:
     params = _driver_params(**{"robot.hearing.driver.stop_rule": "fixed", "robot.hearing.driver.fixed.trigger_m": "3.5"})
     assert params["driver.fixed.trigger_m"] == 3.5
+
+
+def test_the_listen_speed_params_reach_the_search_driver() -> None:
+    params = _driver_params(**{"robot.hearing.driver.listen_speed.enabled": "true", "robot.hearing.driver.listen_speed.mps": "0.1"})
+    assert (params["driver.listen_speed.enabled"], params["driver.listen_speed.mps"]) == (True, 0.1)
