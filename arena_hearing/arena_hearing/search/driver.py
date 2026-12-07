@@ -13,6 +13,7 @@ from arena_hearing.search.goals import BeliefMap, GoalRule, GoalView, Heard
 from arena_hearing.search.stops import StopRule, StopView
 
 TURNING_RAD_S = 0.5
+MAX_LISTEN_FACTOR = 3.0  # a listen on listen_speed ends this many listen_s after the stop, the clock full or not
 
 
 class Phase(enum.StrEnum):
@@ -56,7 +57,7 @@ class Tick:
 
 @attrs.frozen(kw_only=True)
 class ListenSpeed:
-    """Listen while slower than ``mps`` plus ``still_mps``, the time below it counting toward ``listen_s``. ``mps`` 0 cancels the goal, else it caps the speed and the goal stays."""
+    """Listen while slower than ``mps`` plus ``still_mps``, the time below it counting toward ``listen_s``, for at most ``MAX_LISTEN_FACTOR`` * ``listen_s``. ``mps`` 0 cancels the goal, else it caps the speed and the goal stays."""
 
     mps: float
     still_mps: float
@@ -170,7 +171,7 @@ class SearchDriver:
                 self.failed += not reached
                 self.blocked.append(self.goal)
                 self.goal = None
-        if self.listen_clock < self.config.listen_s:
+        if self.listen_clock < self.config.listen_s and tick.now - self.listen_start < MAX_LISTEN_FACTOR * self.config.listen_s:
             return False
         self.listened_s += self.listen_clock
         return True

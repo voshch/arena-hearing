@@ -232,7 +232,8 @@ driven to. A goal the robot makes no progress on (it stays within
 With `driver.listen_speed.enabled` a stop listens on the move instead: the
 listen time counts only while the robot is slower than
 `driver.listen_speed.mps` plus `call.moving_mps`, measured from its map pose
-between ticks, and the stop ends once that time reaches `driver.listen_s`.
+between ticks, and the stop ends once that time reaches `driver.listen_s`, or
+3 x `driver.listen_s` after the stop if the robot never gets that slow.
 `driver.listen_speed.mps` `0` cancels the goal, so the clock starts once the
 robot stands. Above `0` the goal stays and the driver publishes the speed on
 `<r>/hearing/listen_speed`, which `hearing_policy` turns into the search layer of

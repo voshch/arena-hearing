@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-from arena_hearing.search.driver import Cancel, DriverConfig, ListenSpeed, NavStatus, Phase, SearchDriver, Send, Tick
+from arena_hearing.search.driver import MAX_LISTEN_FACTOR, Cancel, DriverConfig, ListenSpeed, NavStatus, Phase, SearchDriver, Send, Tick
 from arena_hearing.search.frontiers import FREE, UNKNOWN, MapGrid
 from arena_hearing.search.goals import BeliefGoal, BeliefMap, GoalRule, Heard, NearestGoal
 from arena_hearing.search.stops import EveryGoalStop, NeverStop, StopRule
@@ -280,6 +280,22 @@ def test_a_slow_listen_keeps_the_goal_and_counts_only_the_time_below_the_listen_
     assert driver.phase is Phase.DRIVE
     assert driver.listen_speed == 0.0
     assert driver.state(4.0)["listened_s"] == LISTEN_S
+
+
+def test_a_slow_listen_that_never_gets_below_the_listen_speed_ends_after_max_listen_factor_listen_s() -> None:
+    driver = _listening(0.1)
+    assert isinstance(driver.step(_at(0.0, 2.0, NavStatus.IDLE)), Send)
+    assert driver.step(_at(0.5, 2.0)) is None
+    assert driver.phase is Phase.LISTEN
+    end = 0.5 + MAX_LISTEN_FACTOR * LISTEN_S
+    x, t = 2.0, 0.5
+    while t + 0.5 < end:
+        t, x = t + 0.5, x - 0.1  # 0.2 m/s, above 0.1 + 0.02
+        assert driver.step(_at(t, x)) is None
+    assert driver.phase is Phase.LISTEN
+    assert isinstance(driver.step(_at(end, x - 0.1)), Send)
+    assert driver.phase is Phase.DRIVE
+    assert driver.state(end)["listened_s"] == 0.0
 
 
 def test_a_slow_listen_counts_the_time_turning() -> None:
