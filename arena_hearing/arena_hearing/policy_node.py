@@ -1,6 +1,6 @@
 """Listen-then-yield: the single writer of the Nav2 SpeedFilter mask of every fleet robot.
 
-Per robot, composes three layers by lowest nonzero percentage:
+Per robot, composes four layers by lowest nonzero percentage:
 
   1. belief: the robot's decaying pedestrian belief from ``hearing_belief``, dilated and thresholded
      (``belief_grid.speed_mask_from_belief``), so the robot slows near likely mass.
@@ -8,6 +8,8 @@ Per robot, composes three layers by lowest nonzero percentage:
      robot's own drivetrain noise drops enough to hear around the corner before it reaches it.
   3. hold: ``policy.hold_mps`` on a band before the bend while yielding, a creep rather than a stop
      since Nav2 reads a 0 % mask as "no limit".
+  4. search: the speed the search driver asks for on ``hearing/listen_speed`` while it listens
+     on the move, over the whole grid.
 
 Yield engages when the fraction of belief mass inside a disc around the bend exceeds
 ``policy.yield_fraction`` while the robot is on the approach, and releases once the mass has moved
@@ -44,12 +46,12 @@ from nav_msgs.msg import OccupancyGrid, Path
 from rclpy.publisher import Publisher
 from rclpy.subscription import Subscription
 from rclpy.time import Time
-from std_msgs.msg import Bool, ColorRGBA, String
+from std_msgs.msg import Bool, ColorRGBA, Float32, String
 from visualization_msgs.msg import Marker, MarkerArray
 
 from arena_hearing.belief_grid import speed_mask_from_belief
 from arena_hearing.belief_node import yaw_from_quat
-from arena_hearing.constants import BELIEF_GRID, COSTMAP_FILTER_INFO, MAP, POLICY_MARKERS, POLICY_STATE, SPEED_FILTER_MASK, STATE_RESETTING, detections, plan, policy_heartbeat
+from arena_hearing.constants import BELIEF_GRID, COSTMAP_FILTER_INFO, LISTEN_SPEED, MAP, POLICY_MARKERS, POLICY_STATE, SPEED_FILTER_MASK, STATE_RESETTING, detections, plan, policy_heartbeat
 from arena_hearing.corners import BlindBend, find_blind_bend
 from arena_hearing.fleet import HEARTBEAT_TYPE, FleetRobots, heartbeat
 from arena_hearing.params import Configuration
@@ -81,6 +83,7 @@ class _Robot:
     receding_since: float | None = None
     time_yielding: float = 0.0
     last_tick: float | None = None
+    listen_mps: float = 0.0
 
     def pct(self, mps: float) -> int:
         if self.max_mps <= 0.0:
@@ -131,6 +134,7 @@ class PolicyNode(ArenaMixinNode):
             self.create_subscription(OccupancyGrid, f"{scope}/{BELIEF_GRID}", functools.partial(self._cb_belief, robot), qos.reliable(1)),
             self.create_subscription(Path, f"{self._tg}/{plan(binding.name)}", functools.partial(self._cb_plan, robot), qos.reliable(1)),
             self.create_subscription(SoundDetection, f"{self._tg}/{detections(binding.name, self._frontend)}", functools.partial(self._cb_detection, robot), qos.reliable(50)),
+            self.create_subscription(Float32, f"{scope}/{LISTEN_SPEED}", functools.partial(self._cb_listen_speed, robot), qos.latched()),
         ]
         info = CostmapFilterInfo(type=SPEED_FILTER_PERCENT, filter_mask_topic=robot.pub_mask.topic_name, base=0.0, multiplier=1.0)
         info.header.stamp = self.sim_time.to_msg()
@@ -162,10 +166,15 @@ class PolicyNode(ArenaMixinNode):
         robot.plan_xy = np.array([[p.pose.position.x, p.pose.position.y] for p in msg.poses], dtype=np.float64) if msg.poses else None
         robot.plan_dirty = True
 
+    @staticmethod
+    def _cb_listen_speed(robot: _Robot, msg: Float32) -> None:
+        robot.listen_mps = float(msg.data)
+
     def _cb_reset(self, msg: Bool) -> None:
         if not msg.data:
             return
         for robot in self._robots:
+            robot.listen_mps = 0.0
             robot.bend = None
             robot.consumed_xy = None
             robot.machine.new_bend()
@@ -255,6 +264,7 @@ class PolicyNode(ArenaMixinNode):
         res = float(info.resolution)
         belief = np.asarray(robot.belief.data, dtype=np.float32).reshape(info.height, info.width) / 100.0
         layers = [speed_mask_from_belief(belief, res, configure(PolicyConfig, self.conf.Policy))]
+        names = ["belief"]
         shape = belief.shape
 
         state = State.CRUISE
@@ -281,9 +291,14 @@ class PolicyNode(ArenaMixinNode):
                 robot.bend = None
             elif p.LISTEN_ENABLED.value and state in (State.LISTEN, State.YIELD, State.PASS):
                 layers.append(paint_lane(shape, origin, res, bend.approach_xy, p.LANE_RADIUS_M.value, robot.pct(p.LISTEN_MPS.value)))
+                names.append("listen")
             if state is State.YIELD:
                 layers.append(paint_lane(shape, origin, res, bend.hold_xy, p.LANE_RADIUS_M.value, robot.pct(p.HOLD_MPS.value)))
+                names.append("hold")
                 robot.time_yielding += dt
+        if robot.listen_mps > 0.0:
+            layers.append(np.full(shape, robot.pct(robot.listen_mps), dtype=np.int8))
+            names.append("search")
 
         mask = compose_masks(*layers)
         out = OccupancyGrid()
@@ -298,7 +313,7 @@ class PolicyNode(ArenaMixinNode):
         r, c = int((robot_xy[1] - origin[1]) / res), int((robot_xy[0] - origin[0]) / res)
         inside = 0 <= r < shape[0] and 0 <= c < shape[1]
         at_robot = int(mask[r, c]) if inside else 0
-        layer_at_robot = ("belief", "listen", "hold")[int(binding[r, c])] if at_robot and inside else "none"
+        layer_at_robot = names[int(binding[r, c])] if at_robot and inside else "none"
         robot.pub_state.publish(
             String(
                 data=json.dumps(

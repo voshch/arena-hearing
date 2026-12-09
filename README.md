@@ -103,6 +103,8 @@ arena launch sim:=gazebo robot:=jackal world:=acoustics_bend_narrow_O \
 | `robot.hearing.driver.goal_rule` | empty (`nearest`) | `nearest` frontier (no audio) or `belief` |
 | `robot.hearing.driver.stop_rule` | empty (`never`) | `never`, `every_goal`, `on_call`, `fixed_bend`, `fixed`, `room_entry` or `three_positions`, see Search driver |
 | `robot.hearing.driver.listen_s` | empty (`3.0`) | Seconds halted to listen per stop |
+| `robot.hearing.driver.listen_speed.enabled` | empty (`false`) | Listen below `driver.listen_speed.mps` instead of halting for `driver.listen_s` from the stop, see Search driver |
+| `robot.hearing.driver.listen_speed.mps` | empty (`0.0`) | Speed cap in m/s while listening, `0` = cancel the goal and halt |
 | `robot.hearing.driver.snap` | empty (`false`) | Snap a heard call onto a SLAM-map opening or frontier |
 | `robot.hearing.driver.replan_on_call` | empty (`true`) | Ask the goal rule again on every new call while driving |
 | `robot.hearing.driver.stuck_s` | empty (`15.0`) | Seconds without progress before a goal counts as failed, `0` = never |
@@ -142,7 +144,8 @@ robot namespace:
 | out | `<r>/hearing/costmap_filter_info` | `CostmapFilterInfo`, latched, points the SpeedFilter at the mask |
 | out | `<r>/hearing/policy_state` | JSON: state, distances, masses, level slope, limit, binding layer, yield count and time |
 | out | `<r>/hearing/policy_markers` | approach lane and hold band, only while subscribed |
-| out | `<r>/hearing/search_state` | JSON: phase, goal, stops, listened time, goals sent and failed, calls, Nav2 status |
+| out | `<r>/hearing/search_state` | JSON: phase, goal, stops, listened time, goals sent and failed, calls, Nav2 status, with `driver.listen_speed.enabled` also the listen speed and the time turning while listening |
+| out | `<r>/hearing/listen_speed` | `std_msgs/Float32`, latched: the speed cap in m/s the search driver asks for while listening, `0` = none, read by `hearing_policy` |
 | out | `<r>/navigate_to_pose` | search driver goals |
 | Nav2 | `<r>/hearing/speed_limit` | SpeedFilter to controller, and to the search driver |
 
@@ -158,9 +161,11 @@ attenuate an occluded pedestrian and the level would place it too far away.
 The emission level per kind is the level of the kind's default asset in the
 sound catalog, overridable by `belief.emission_db.<kind>`.
 
-`hearing_policy` composes the mask from three layers by lowest nonzero
+`hearing_policy` composes the mask from four layers by lowest nonzero
 percentage: belief, listen (`policy.listen_mps` on the approach to a blind
-bend) and hold (`policy.hold_mps` before the bend while yielding). The robot's
+bend), hold (`policy.hold_mps` before the bend while yielding) and search (the
+speed on `<r>/hearing/listen_speed` over the whole grid while the search driver
+listens on the move, whatever `robot.hearing.policy` is). The robot's
 own drivetrain masks the pedestrian it listens for, and its level grows with
 speed.
 
@@ -223,6 +228,19 @@ new call asks the goal rule again and a different goal replaces the one
 driven to. A goal the robot makes no progress on (it stays within
 `driver.reached_radius_m` of one spot for `driver.stuck_s`, a speed limit on
 `<r>/hearing/speed_limit` holding the clock) counts as failed.
+
+With `driver.listen_speed.enabled` a stop listens on the move instead: the
+listen time counts only while the robot is slower than
+`driver.listen_speed.mps` plus `call.moving_mps`, measured from its map pose
+between ticks, and the stop ends once that time reaches `driver.listen_s`, or
+3 x `driver.listen_s` after the stop if the robot never gets that slow.
+`driver.listen_speed.mps` `0` cancels the goal, so the clock starts once the
+robot stands. Above `0` the goal stays and the driver publishes the speed on
+`<r>/hearing/listen_speed`, which `hearing_policy` turns into the search layer of
+the mask, the velocity smoother braking the robot down to it. A goal reached or
+failed while listening is not chosen again. `search_state` then adds
+`listen_mps` and `listened_turning_s`, the time spent turning at 0.5 rad/s or
+more during stops.
 The driver reports `done` while no frontier is left and resumes once the map
 shows a new one.
 

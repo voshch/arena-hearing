@@ -125,6 +125,8 @@ class DriverGroup(ParamGroup):
     GOAL_RULE = Param[GoalRuleName]("driver.goal_rule", GoalRuleName.NEAREST, "Search goal rule.")
     STOP_RULE = Param[StopRuleName]("driver.stop_rule", StopRuleName.NEVER, "Search stop rule.")
     LISTEN_S = Param[float]("driver.listen_s", 3.0, "Seconds the search driver halts to listen per stop.", constraint=Range(lo=0.0))
+    LISTEN_SPEED_ENABLED = Param[bool]("driver.listen_speed.enabled", False, "Listen while slower than driver.listen_speed.mps plus call.moving_mps, counting that time toward driver.listen_s, instead of halting for driver.listen_s from the stop.")
+    LISTEN_SPEED_MPS = Param[float]("driver.listen_speed.mps", 0.0, "Speed cap in m/s while listening with driver.listen_speed.enabled, 0 = cancel the goal and halt.", constraint=Range(lo=0.0))
     SNAP = Param[bool]("driver.snap", False, "Snap a heard call onto the SLAM-map opening or frontier it points at (belief rule).")
     REPLAN_ON_CALL = Param[bool]("driver.replan_on_call", True, "Ask the goal rule again on every new call while driving and switch to the goal it picks.")
     STUCK_S = Param[float]("driver.stuck_s", 15.0, "Seconds without leaving reached_radius_m after which a goal counts as failed, 0 = never.", constraint=Range(lo=0.0))

@@ -295,3 +295,42 @@ def test_calls_heard_from_one_spot_are_one_position(driver) -> None:
     node._cb_detection(robot, _detection(robot, "speech", 0.5))
     assert robot.calls == 3
     assert robot.positions.count == 2
+
+
+def _listen_speeds(robot) -> list[float]:
+    import rclpy
+    from arena_rclpy_mixins import qos
+    from std_msgs.msg import Float32
+
+    speeds: list[Float32] = []
+    probe = rclpy.create_node(f"listen_probe_{uuid.uuid4().hex[:8]}")
+    try:
+        probe.create_subscription(Float32, robot.pub_listen_speed.topic_name, speeds.append, qos.latched())
+        _spin_until(rclpy, [probe], lambda: bool(speeds))
+    finally:
+        probe.destroy_node()
+    return [msg.data for msg in speeds]
+
+
+def test_listen_speed_is_off_by_default_and_publishes_no_cap(driver) -> None:
+    node = driver()
+    robot = _bind(node)
+    _place(node, robot, 1.0, 2.0)
+    node._tick(robot)
+    assert robot.driver.config.listen_speed is None
+    assert _listen_speeds(robot)[-1] == 0.0
+
+
+def test_a_slow_listen_publishes_its_speed_and_takes_the_still_speed_from_the_call_front_end(driver) -> None:
+    from arena_hearing.search.driver import ListenSpeed, Phase
+
+    node = driver(**{"driver.listen_speed.enabled": True, "driver.listen_speed.mps": 0.1, "call.moving_mps": 0.03})
+    robot = _bind(node)
+    assert robot.driver.config.listen_speed == ListenSpeed(mps=0.1, still_mps=0.03)
+    _place(node, robot, 1.0, 2.0)
+    robot.driver.phase = Phase.LISTEN
+    node._tick(robot)
+    assert _listen_speeds(robot)[-1] == pytest.approx(0.1)
+    state = _state(robot)
+    assert state["listen_mps"] == 0.1
+    assert state["listened_turning_s"] == 0.0
