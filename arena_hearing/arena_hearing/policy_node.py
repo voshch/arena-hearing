@@ -352,7 +352,7 @@ class PolicyNode(ArenaMixinNode):
                 m.color = color
                 m.pose.orientation.w = 1.0
                 m.points = [Point(x=float(x), y=float(y), z=0.08) for x, y in pts]
-            arr.markers.append(m)  # pyright: ignore[reportAttributeAccessIssue]
+            arr.markers.append(m)
         robot.pub_markers.publish(lambda: arr)
 
 

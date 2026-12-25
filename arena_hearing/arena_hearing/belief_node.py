@@ -350,7 +350,7 @@ class BeliefNode(ArenaMixinNode):
             m.ns = "hearing_wedge"
             m.id = wid
             m.action = Marker.DELETE
-            arr.markers.append(m)  # pyright: ignore[reportAttributeAccessIssue]
+            arr.markers.append(m)
         robot.retired.clear()
         for wedge in robot.wedges:
             rng = min(wedge.range_m, draw_range)
@@ -368,10 +368,10 @@ class BeliefNode(ArenaMixinNode):
             for k in range(WEDGE_STEPS):
                 a0 = wedge.theta - half + 2.0 * half * k / WEDGE_STEPS
                 a1 = wedge.theta - half + 2.0 * half * (k + 1) / WEDGE_STEPS
-                m.points.append(Point(x=wedge.x, y=wedge.y, z=0.05))  # pyright: ignore[reportAttributeAccessIssue]
-                m.points.append(Point(x=wedge.x + rng * math.cos(a0), y=wedge.y + rng * math.sin(a0), z=0.05))  # pyright: ignore[reportAttributeAccessIssue]
-                m.points.append(Point(x=wedge.x + rng * math.cos(a1), y=wedge.y + rng * math.sin(a1), z=0.05))  # pyright: ignore[reportAttributeAccessIssue]
-            arr.markers.append(m)  # pyright: ignore[reportAttributeAccessIssue]
+                m.points.append(Point(x=wedge.x, y=wedge.y, z=0.05))
+                m.points.append(Point(x=wedge.x + rng * math.cos(a0), y=wedge.y + rng * math.sin(a0), z=0.05))
+                m.points.append(Point(x=wedge.x + rng * math.cos(a1), y=wedge.y + rng * math.sin(a1), z=0.05))
+            arr.markers.append(m)
         return arr
 
 
