@@ -10,7 +10,7 @@ dependencies = [
     "pyarrow",
     "pyyaml",
     "scipy",
-    "torch",
+    "torch~=2.15.0",
 ]
 dynamic = ["description", "license", "maintainers", "scripts", "entry-points"]
 
