@@ -50,14 +50,14 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "attrs" },
-    { name = "huggingface-hub" },
-    { name = "librosa" },
-    { name = "matplotlib" },
-    { name = "numpy" },
-    { name = "pyarrow" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=7" },
-    { name = "pyyaml" },
-    { name = "scipy" },
+    { name = "huggingface-hub", specifier = "~=2.8" },
+    { name = "librosa", specifier = ">=1.0,<2" },
+    { name = "matplotlib", specifier = "~=3.11,<3.13" },
+    { name = "numpy", specifier = "~=2.5" },
+    { name = "pyarrow", specifier = ">=27.0,<28" },
+    { name = "pytest", marker = "extra == 'test'", specifier = "~=9.2" },
+    { name = "pyyaml", specifier = ">=6.0,<7" },
+    { name = "scipy", specifier = "~=1.18" },
     { name = "torch", specifier = "~=2.15.0" },
 ]
 provides-extras = ["test"]
