@@ -186,6 +186,26 @@ class CallGroup(ParamGroup):
     SPEED_WINDOW_S = Param[float]("call.speed_window_s", 0.3, "Window in s over which the call front-end measures source speed.", constraint=Range(lo=0.0, lo_open=True))
 
 
+class TeamBeliefGroup(ParamGroup):
+    SPREAD_DEG = Param[float]("team_belief.spread_deg", 15.0, "Spread sigma in degrees of a heard bearing around the direction it points at.", constraint=Range(lo=0.0, lo_open=True))
+    FLOOR = Param[float]("team_belief.floor", 0.05, "Floor epsilon of the bearing likelihood, for bearings pointing nowhere the model expects.", constraint=Range(lo=0.0, lo_open=True))
+    FADE_S = Param[float]("team_belief.fade_s", 60.0, "Time constant in s with which the log belief fades to its uniform prior.", constraint=Range(lo=0.0, lo_open=True))
+    CALLERS = Param[float]("team_belief.callers", 1.0, "Callers assumed at the start of a search.", constraint=Range(lo=0.0))
+    MIN_CALLERS = Param[float]("team_belief.min_callers", 0.1, "Least belief mass kept once every assumed caller is found.", constraint=Range(lo=0.0, lo_open=True))
+    CALL_PERIOD_S = Param[float]("team_belief.call_period_s", 15.0, "Call period in s until two calls are heard, then the mean gap between heard calls.", constraint=Range(lo=0.0, lo_open=True))
+    SAME_CALL_S = Param[float]("team_belief.same_call_s", 3.0, "Bearings heard closer in time than this in s count as one call, longer than a call lasts.", constraint=Range(lo=0.0))
+
+
+class HearingModelGroup(ParamGroup):
+    CALL_LEVEL_DB = Param[float]("team_belief.hearing.call_level_db", 60.0, "Call level prior in dB at 1 m.")
+    OPENING_LOSS_DB = Param[float]("team_belief.hearing.opening_loss_db", 12.6, "Loss in dB of a call at each opening on its route.", constraint=Range(lo=0.0))
+    AMBIENT_DB = Param[float]("team_belief.hearing.ambient_db", 30.0, "Ambient noise level in dB at the listener.")
+    DRIVETRAIN_DB = Param[float]("team_belief.hearing.drivetrain_db", 50.0, "Own drivetrain noise in dB at the array while moving.")
+    EVEN_ODDS_MARGIN_DB = Param[float]("team_belief.hearing.even_odds_margin_db", 0.0, "Margin in dB at which half of the calls are heard, not fitted yet.")
+    WIDTH_DB = Param[float]("team_belief.hearing.width_db", 3.0, "Width in dB of the logistic chance of hearing, not fitted yet.", constraint=Range(lo=0.0, lo_open=True))
+    MOTION_SHIFT_DB = Param[float]("team_belief.hearing.motion_shift_db", 6.0, "Shift in dB of the even-odds margin while the motors run.", constraint=Range(lo=0.0))
+
+
 GROUPS: tuple[type[ParamGroup], ...] = (MapGroup, DiagnosticsGroup, HearingGroup, BeliefGroup, PolicyGroup, DriverGroup, AudioGroup, SeldGroup, SrpGroup, CallGroup)
 
 

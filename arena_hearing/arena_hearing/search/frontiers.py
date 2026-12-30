@@ -92,12 +92,21 @@ def _openings_across(free: np.ndarray, occupied: np.ndarray, min_cells: int, max
     return narrow & before & after
 
 
-def find_openings(grid: MapGrid, min_width_m: float, max_width_m: float, depth_m: float) -> list[Opening]:
-    """Door-sized gaps between occupied cells, axis-aligned, with wider free space within ``depth_m`` on both sides."""
+def opening_mask(grid: MapGrid, min_width_m: float, max_width_m: float, depth_m: float) -> np.ndarray:
+    """Cells of door-sized gaps between occupied cells, axis-aligned, with wider free space within ``depth_m`` on both sides."""
     cells = (int(round(min_width_m / grid.resolution)), int(round(max_width_m / grid.resolution)), max(int(round(depth_m / grid.resolution)), 1))
     free, occupied = grid.free, grid.occupied
-    mask = _openings_across(free, occupied, *cells) | _openings_across(free.T, occupied.T, *cells).T
-    labels, n = _label(mask, _SQUARE)
+    return _openings_across(free, occupied, *cells) | _openings_across(free.T, occupied.T, *cells).T
+
+
+def label_openings(mask: np.ndarray) -> tuple[np.ndarray, int]:
+    """Openings of an opening mask, 8-connected, labels from 1."""
+    return _label(mask, _SQUARE)
+
+
+def find_openings(grid: MapGrid, min_width_m: float, max_width_m: float, depth_m: float) -> list[Opening]:
+    """The openings of ``opening_mask``, one per connected group of cells, at its mean cell center."""
+    labels, n = label_openings(opening_mask(grid, min_width_m, max_width_m, depth_m))
     openings: list[Opening] = []
     for label in range(1, n + 1):
         rows, cols = np.nonzero(labels == label)
