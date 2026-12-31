@@ -406,7 +406,7 @@ def render(result: ReplayResult, episode: Episode, stamps: Sequence[int], out_pn
     colorbar = fig.colorbar(plt.cm.ScalarMappable(norm=plt.Normalize(0.0, 1.0), cmap=cmap_belief), cax=cax)
     colorbar.set_label("pedestrian likelihood", fontsize=9)
     colorbar.ax.tick_params(labelsize=8)
-    colorbar.outline.set_visible(False)  # pyright: ignore[reportCallIssue]
+    colorbar.outline.set_visible(False)
     fig.suptitle(title, fontsize=11)
     fig.tight_layout(rect=(0, 0, 1, 0.94))
     out_png.parent.mkdir(parents=True, exist_ok=True)
